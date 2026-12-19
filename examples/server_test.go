@@ -8,11 +8,14 @@ import (
 )
 
 func TestTTXActivity(t *testing.T) {
-	po := pojo.UserPO{AccountType: "XUEXITONG", Account: "15891657669", Password: "fjm11222324.", UserConfigJson: `{"accountType":"XUEXITONG","url":"","account":"15891657669","password":"fjm11222324.","isProxy":0,"informEmails":null,"coursesCustom":{"studyTime":"","cxNode":null,"cxChapterTestSw":null,"cxWorkSw":null,"cxExamSw":null,"shuffleSw":0,"videoModel":0,"autoExam":0,"examAutoSubmit":0,"excludeCourses":null,"includeCourses":null,"coursesSettings":null}}`}
+	po := pojo.UserPO{AccountType: "XUEXITONG", Account: "15891657669", Password: "fjm11222324.", UserConfigJson: `{"accountType":"XUEXITONG","url":"","account":"15891657669","password":"fjm11222324.","isProxy":0,"informEmails":null,"coursesCustom":{"cxNode":null,"cxChapterTestSw":null,"cxWorkSw":null,"cxExamSw":null,"shuffleSw":0,"videoModel":0,"autoExam":0,"examAutoSubmit":0,"excludeCourses":null,"includeCourses":null,"coursesSettings":null}}`}
 
-	userActivity := activity.BuildUserActivity(po)
+	userActivity, err := activity.BuildUserActivity(po)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	err := userActivity.Login()
+	err = userActivity.Login()
 	if err != nil {
 		fmt.Println(err)
 	}
@@ -20,7 +23,7 @@ func TestTTXActivity(t *testing.T) {
 	if err != nil {
 		fmt.Println(err)
 	}
-	if xxt, ok := userActivity.(activity.CourseAbility); ok {
+	if xxt, ok := userActivity.(activity.XXTAbility); ok {
 		list, err := xxt.PullCourseList()
 		if err != nil {
 			fmt.Println(err)

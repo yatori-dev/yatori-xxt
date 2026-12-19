@@ -11,8 +11,8 @@ import (
 	"sync"
 
 	"github.com/spf13/viper"
-	"github.com/yatori-dev/yatori-go-core/v3/models/ctype"
-	log2 "github.com/yatori-dev/yatori-go-core/v3/utils/log"
+	"github.com/yatori-dev/yatori-go-core/models/ctype"
+	log2 "github.com/yatori-dev/yatori-go-core/utils/log"
 )
 
 type JSONDataForConfig struct {
@@ -51,49 +51,32 @@ type Setting struct {
 	AiSetting     AiSetting     `json:"aiSetting" yaml:"aiSetting"`
 	ApiQueSetting ApiQueSetting `json:"apiQueSetting" yaml:"apiQueSetting"`
 }
-
-// FaceSignature 是学习通新版人脸校验所需的本地签名参数。
-// 只需要 cxcid + sc；keyPem/keyPemFile 可留空，core 已内置并会在运行时解密私钥。
-type FaceSignature struct {
-	Cxcid      string         `json:"cxcid" yaml:"cxcid"`
-	Sc         string         `json:"sc" yaml:"sc"`
-	KeyPEM     string         `json:"keyPem,omitempty" yaml:"keyPem,omitempty"`
-	KeyPEMFile string         `json:"keyPemFile,omitempty" yaml:"keyPemFile,omitempty"`
-	Chapter    *FaceSignature `json:"chapter,omitempty" yaml:"chapter,omitempty"`
-}
-
 type CoursesSettings struct {
 	Name         string   `json:"name"`
 	IncludeExams []string `json:"includeExams" yaml:"includeExams"`
 	ExcludeExams []string `json:"excludeExams" yaml:"excludeExams"`
 }
 type CoursesCustom struct {
-	StudyTime       string            `json:"studyTime" yaml:"studyTime"`             //WeLearn设置刷学时的时候范围
 	CxNode          *int              `json:"cxNode" yaml:"cxNode"`                   //学习通多任务点模式下设置同时任务点数量
 	CxChapterTestSw *int              `json:"cxChapterTestSw" yaml:"cxChapterTestSw"` //学习通是否开启章测
 	CxWorkSw        *int              `json:"cxWorkSw" yaml:"cxWorkSw"`               //学习通是否开启作业
 	CxExamSw        *int              `json:"cxExamSw" yaml:"cxExamSw"`               //学习通是否开启考试
 	ShuffleSw       int               `json:"shuffleSw" yaml:"shuffleSw"`             //是否打乱顺序学习，1为打乱顺序，0为不打乱
 	VideoModel      int               `json:"videoModel" yaml:"videoModel"`           //观看视频模式
-	AutoExam        int               `json:"autoExam" yaml:"autoExam"`               //自动答题模式：0=不答题，1=AI答题，2=外置题库答题（海旗为内置标答答题），3=学习通内置AI
-	ExamAutoSubmit  int               `json:"examAutoSubmit" yaml:"examAutoSubmit"`   //是否自动提交试卷
+	AutoExam        int               `json:"autoExam" yaml:"autoExam"`
+	ExamAutoSubmit  int               `json:"examAutoSubmit" yaml:"examAutoSubmit"` //是否自动提交试卷
 	ExcludeCourses  []string          `json:"excludeCourses" yaml:"excludeCourses"`
 	IncludeCourses  []string          `json:"includeCourses" yaml:"includeCourses"`
 	CoursesSettings []CoursesSettings `json:"coursesSettings" yaml:"coursesSettings"`
 }
 type User struct {
-	AccountType   string         `json:"accountType" yaml:"accountType"`
-	URL           string         `json:"url"`
-	RemarkName    string         `json:"remarkName,omitempty" yaml:"remarkName,omitempty" mapstructure:"remarkName"` //可选备注名
-	Account       string         `json:"account"`
-	Password      string         `json:"password"`
-	Cookie        string         `json:"cookie,omitempty" yaml:"cookie,omitempty"`         //学习通 App 完整 Cookie（含 k8s/vc3）；设置后优先用 Cookie 登录
-	CookieFile    string         `json:"cookieFile,omitempty" yaml:"cookieFile,omitempty"` //Cookie 文件路径，避免把长 Cookie 写进配置
-	LoginMode     string         `json:"loginMode,omitempty" yaml:"loginMode,omitempty"`   //登录模式：web（默认）/ app
-	IsProxy       int            `json:"isProxy" yaml:"isProxy"`                           //是否代理IP
-	InformEmails  []string       `json:"informEmails" yaml:"informEmails"`
-	FaceSignature *FaceSignature `json:"faceSignature,omitempty" yaml:"faceSignature,omitempty"`
-	CoursesCustom CoursesCustom  `json:"coursesCustom" yaml:"coursesCustom"`
+	AccountType   string        `json:"accountType" yaml:"accountType"`
+	RemarkName    string        `json:"remarkName,omitempty" yaml:"remarkName,omitempty" mapstructure:"remarkName"` //可选备注名
+	Account       string        `json:"account"`
+	Password      string        `json:"password"`
+	IsProxy       int           `json:"isProxy" yaml:"isProxy"` //是否代理IP
+	InformEmails  []string      `json:"informEmails" yaml:"informEmails"`
+	CoursesCustom CoursesCustom `json:"coursesCustom" yaml:"coursesCustom"`
 }
 
 var (
@@ -142,50 +125,31 @@ func ReadJsonConfig(filePath string) JSONDataForConfig {
 	if err != nil {
 		log.Fatal(err)
 	}
-	registerRemarkNames(&configJson)
-	return configJson
-}
-
-// NormalizeUser 补齐账号配置默认值并做基础清洗。
-// 供 config.yaml、数据库账号和 Web API 共用，避免三处各写一套默认值。
-func NormalizeUser(user *User) {
-	v := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-	if user.CoursesCustom.CxNode == nil {
-		user.CoursesCustom.CxNode = &v[3]
-	}
-	if user.CoursesCustom.CxChapterTestSw == nil {
-		user.CoursesCustom.CxChapterTestSw = &v[1]
-	}
-	if user.CoursesCustom.CxWorkSw == nil {
-		user.CoursesCustom.CxWorkSw = &v[1]
-	}
-	if user.CoursesCustom.CxExamSw == nil {
-		user.CoursesCustom.CxExamSw = &v[1]
-	}
-	user.AccountType = strings.ToUpper(strings.TrimSpace(user.AccountType))
-	user.Account = strings.TrimSpace(user.Account)
-	user.RemarkName = strings.TrimSpace(user.RemarkName)
-	emails := make([]string, 0, len(user.InformEmails))
-	for _, email := range user.InformEmails {
-		if value := strings.TrimSpace(email); value != "" {
-			emails = append(emails, value)
+	for _, user := range configJson.Users {
+		if err := ValidateAccountType(user.AccountType); err != nil {
+			log.Fatal(err)
 		}
 	}
-	user.InformEmails = emails
-}
-
-// DisplayName 返回账号展示名：优先备注名，其次账号。
-func DisplayName(user User) string {
-	if name := strings.TrimSpace(user.RemarkName); name != "" {
-		return name
-	}
-	return user.Account
+	registerRemarkNames(&configJson)
+	return configJson
 }
 
 // 默认值处理
 func defaultValue(config *JSONDataForConfig) {
 	for i := range config.Users {
-		NormalizeUser(&config.Users[i])
+		v := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+		if config.Users[i].CoursesCustom.CxNode == nil {
+			(&config.Users[i].CoursesCustom).CxNode = &v[3]
+		}
+		if config.Users[i].CoursesCustom.CxChapterTestSw == nil {
+			(&config.Users[i].CoursesCustom).CxChapterTestSw = &v[1]
+		}
+		if config.Users[i].CoursesCustom.CxWorkSw == nil {
+			(&config.Users[i].CoursesCustom).CxWorkSw = &v[1]
+		}
+		if config.Users[i].CoursesCustom.CxExamSw == nil {
+			(&config.Users[i].CoursesCustom).CxExamSw = &v[1]
+		}
 	}
 }
 
@@ -201,14 +165,25 @@ func ReadConfig(filePath string) JSONDataForConfig {
 		log.Fatal(err)
 	}
 	err = viper.Unmarshal(&configJson)
-	defaultValue(&configJson) //设置默认值
-	registerRemarkNames(&configJson)
-
 	if err != nil {
 		log2.Print(log2.INFO, log2.BoldRed, "配置文件读取失败，请检查配置文件填写是否正确")
 		log.Fatal(err)
 	}
+	for _, user := range configJson.Users {
+		if err := ValidateAccountType(user.AccountType); err != nil {
+			log.Fatal(err)
+		}
+	}
+	defaultValue(&configJson)
+	registerRemarkNames(&configJson)
 	return configJson
+}
+
+func ValidateAccountType(accountType string) error {
+	if accountType != "XUEXITONG" {
+		return fmt.Errorf("平台类型 %q 无效，仅支持 XUEXITONG", accountType)
+	}
+	return nil
 }
 
 // CmpCourse 比较是否存在对应课程,匹配上了则true，没有匹配上则是false

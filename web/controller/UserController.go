@@ -63,41 +63,6 @@ func (UserApi) StopBrushController(c *gin.Context) {
 	service.StopBrushService(c)
 }
 
-// 获取账号任务状态
-func (UserApi) AccountStatusController(c *gin.Context) {
-	service.AccountStatusService(c)
-}
-
-// 获取账号运行日志
-func (UserApi) AccountLogController(c *gin.Context) {
-	service.AccountLogService(c)
-}
-
-// 查询登录验证码挑战
-func (UserApi) AccountLoginCodeController(c *gin.Context) {
-	service.AccountLoginCodeService(c)
-}
-
-// 提交登录验证码
-func (UserApi) SubmitLoginCodeController(c *gin.Context) {
-	service.SubmitLoginCodeService(c)
-}
-
-// 发送短信验证码
-func (UserApi) SendLoginCodeController(c *gin.Context) {
-	service.SendLoginCodeService(c)
-}
-
-// 读取全局设置
-func (UserApi) GetSettingController(c *gin.Context) {
-	service.GetSettingService(c)
-}
-
-// 保存全局设置
-func (UserApi) SaveSettingController(c *gin.Context) {
-	service.SaveSettingService(c)
-}
-
 // 日志同步接口
 func (UserApi) StreamLog(c *gin.Context) {
 	logID := c.Param("id")

@@ -1,263 +1,208 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import { AccountCard } from "@/components/account-card"
-import { AccountDetail } from "@/components/account-detail"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Plus, RefreshCw, Users } from "lucide-react"
-import { AddAccountDialog } from "@/components/add-account-dialog"
-import { AccountFormDialog } from "@/components/account-form-dialog"
-import {
-    deleteAccountForUid as apiDeleteAccountForUid,
-    getAccounts,
-    normalizeConfig,
-    type Account,
-    type AccountConfig,
-} from "@/api/accountApi"
-import { toast } from "@/components/ui/use-toast"
+import {useState, useEffect} from "react"
+import {AccountCard} from "@/components/account-card"
+import {AccountDetail} from "@/components/account-detail"
+import {Button} from "@/components/ui/button"
+import {Plus} from "lucide-react"
+import {AddAccountDialog} from "@/components/add-account-dialog"
+import {getAccounts, deleteAccountForUid as apiDeleteAccountForUid} from "@/api/accountApi"
+import {toast} from "@/components/ui/use-toast"
 
-export type { Account } from "@/api/accountApi"
+export type Account = {
+    uid: string
+    accountType: string
+    account: string
+    password: string
+    isRunning: boolean
+    userConfigJson: string
+    status: "active" | "inactive"
+    courseCount: number
+    lastLogin?: string
+}
+
+export type Course = {
+    courseId: string //课程ID
+    courseName: string //课程名称
+    progress: number //进度
+    totalLessons: number
+    completedLessons: number
+    instructor: string //授课老师
+}
+
+const coursesData: Record<string, Course[]> = {
+    "1": [
+        {
+            courseId: "c1",
+            courseName: "高等数学",
+            progress: 75,
+            totalLessons: 48,
+            completedLessons: 36,
+            instructor: "王教授",
+        },
+        {
+            courseId: "c2",
+            courseName: "计算机网络",
+            progress: 60,
+            totalLessons: 40,
+            completedLessons: 24,
+            instructor: "李老师",
+        },
+        {
+            courseId: "c3",
+            courseName: "数据结构",
+            progress: 85,
+            totalLessons: 45,
+            completedLessons: 38,
+            instructor: "赵老师",
+        },
+        {
+            courseId: "c4",
+            courseName: "线性代数",
+            progress: 45,
+            totalLessons: 36,
+            completedLessons: 16,
+            instructor: "刘教授"
+        },
+        {
+            courseId: "c5",
+            courseName: "操作系统",
+            progress: 30,
+            totalLessons: 42,
+            completedLessons: 13,
+            instructor: "陈老师"
+        },
+    ],
+}
 
 export function AccountList() {
     const [accounts, setAccounts] = useState<Account[]>([])
     const [selectedAccount, setSelectedAccount] = useState<Account | null>(null)
     const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
-    const [editingAccount, setEditingAccount] = useState<Account | null>(null)
     const [loading, setLoading] = useState(true)
-    const [refreshing, setRefreshing] = useState(false)
 
-    const fetchAccounts = useCallback(async (silent = false): Promise<boolean> => {
-        if (!silent) {
+    // 获取账号列表数据
+    useEffect(() => {
+        const fetchAccounts = async () => {
             setLoading(true)
-        }
-        try {
-            const response = await getAccounts()
-            if (response.code === 200 && response.data) {
-                const formatted = response.data.users.map((user) => {
-                    let config: Partial<AccountConfig> | undefined = user.config
-                    if (!config && user.userConfigJson) {
-                        try {
-                            config = JSON.parse(user.userConfigJson)
-                        } catch {
-                            config = undefined
-                        }
-                    }
-                    return {
-                        ...user,
-                        config: normalizeConfig(config),
-                        isRunning: Boolean(user.isRunning),
-                    }
-                })
-                setAccounts(formatted)
-                // 用函数式更新读取最新选中状态：
-                // 返回列表时 setSelectedAccount(null) 后，这里不会再用旧闭包把详情页“拉回来”。
-                setSelectedAccount((current) => {
-                    if (!current) {
-                        return null
-                    }
-                    const next = formatted.find((item) => item.uid === current.uid)
-                    if (!next) {
-                        return current
-                    }
-                    // 只同步运行态，避免每 5 秒替换整个对象导致详情页重渲染/滚动跳动
-                    if (
-                        current.isRunning === next.isRunning &&
-                        current.lastError === next.lastError &&
-                        current.status?.state === next.status?.state &&
-                        current.status?.taskId === next.status?.taskId
-                    ) {
-                        return current
-                    }
-                    return {
-                        ...current,
-                        isRunning: next.isRunning,
-                        lastError: next.lastError,
-                        status: next.status,
-                    }
-                })
-                return true
+            try {
+                const response = await getAccounts()
+                if (response.code === 200) {
+                    // 将API返回的数据转换为组件需要的Account类型
+                    const formattedAccounts: Account[] = response.data.users.map((user, index) => ({
+                        uid: user.uid, // 使用索引作为临时ID
+                        accountType: user.accountType,
+                        account: user.account,
+                        password: user.password,
+                        isRunning: user.isRunning,
+                        userConfigJson: user.userConfigJson,
+                        status: "active", // 默认状态为active
+                        courseCount: 0, // 默认课程数量为0
+                    }))
+                    setAccounts(formattedAccounts)
+                } else {
+                    console.error(response.message)
+                }
+            } catch (error) {
+                console.error("Failed to fetch accounts:", error)
+            } finally {
+                setLoading(false)
             }
-            if (!silent) {
+        }
+
+        fetchAccounts()
+    }, [])
+
+    const handleAccountClick = (account: Account) => {
+        setSelectedAccount(account)
+    }
+
+    const handleBack = () => {
+        setSelectedAccount(null)
+    }
+
+    const handleDeleteAccount = async (uid: string) => {
+        try {
+            // 调用API删除账号
+            const response = await apiDeleteAccountForUid(uid)
+            if (response.code === 200) {
+                setAccounts(accounts.filter((acc) => acc.uid !== uid))
+            } else {
+                // API删除失败
+                console.error("删除失败:", response.message)
                 toast({
-                    title: "加载失败",
+                    title: "删除失败",
                     description: response.message,
                     variant: "destructive",
                 })
             }
-            return false
-        } catch {
-            if (!silent) {
-                toast({ title: "加载失败", description: "网络异常，请稍后重试", variant: "destructive" })
-            }
-            return false
-        } finally {
-            if (!silent) {
-                setLoading(false)
-            }
-        }
-    }, [])
-
-    useEffect(() => {
-        fetchAccounts()
-    }, [fetchAccounts])
-
-    // 轮询运行状态，避免任务在后台跑而界面一直显示未开始
-    useEffect(() => {
-        const timer = setInterval(() => {
-            fetchAccounts(true)
-        }, 5000)
-        return () => clearInterval(timer)
-    }, [fetchAccounts])
-
-    const handleRefresh = async () => {
-        if (refreshing) {
-            return
-        }
-        setRefreshing(true)
-        const success = await fetchAccounts(true)
-        setRefreshing(false)
-        if (success) {
-            toast({
-                title: "已刷新",
-                description: `账号列表已更新（${new Date().toLocaleTimeString("zh-CN", { hour12: false })}）`,
-            })
-        }
-    }
-
-    const handleDeleteAccount = async (uid: string) => {
-        const response = await apiDeleteAccountForUid(uid)
-        if (response.code === 200) {
-            setAccounts((prev) => prev.filter((account) => account.uid !== uid))
-            if (selectedAccount?.uid === uid) {
-                setSelectedAccount(null)
-            }
-            toast({ title: "删除成功", description: "账号已删除" })
-        } else {
+        } catch (error) {
+            console.error("删除失败:", error)
             toast({
                 title: "删除失败",
-                description: response.message,
+                description: "网络错误，请稍后重试",
                 variant: "destructive",
             })
         }
+        if (selectedAccount?.uid === uid) {
+            setSelectedAccount(null)
+        }
+    }
+
+    const handleAddAccount = (account: Account) => {
+        const newAccount = {
+            ...account
+        }
+        setAccounts([...accounts, newAccount])
     }
 
     if (selectedAccount) {
         return (
-            <AccountDetail
-                account={selectedAccount}
-                onBack={() => {
-                    setSelectedAccount(null)
-                    fetchAccounts(true)
-                }}
-                onChanged={() => fetchAccounts(true)}
-            />
+            <AccountDetail account={selectedAccount} onBack={handleBack}/>
         )
     }
 
-    const runningCount = accounts.filter((account) => account.isRunning).length
-
     return (
-        <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                        <Users className="h-4 w-4" />
-                        共 <span className="font-medium text-foreground">{accounts.length}</span> 个账号
-                    </span>
-                    {runningCount > 0 && (
-                        <Badge variant="secondary" className="gap-1.5 font-normal">
-                            <span className="relative flex h-1.5 w-1.5">
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-                                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            </span>
-                            {runningCount} 个运行中
-                        </Badge>
-                    )}
+        <div>
+            <div className="mb-4 sm:mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h2 className="text-xl sm:text-2xl font-semibold text-foreground">账号管理</h2>
+                    <p className="text-xs sm:text-sm text-muted-foreground mt-1">管理和查看所有学习账号</p>
                 </div>
-                <div className="flex items-center gap-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="gap-1.5"
-                        onClick={handleRefresh}
-                        disabled={loading || refreshing}
-                    >
-                        <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-                        {refreshing ? "刷新中..." : "刷新"}
-                    </Button>
-                    <Button className="gap-1.5" onClick={() => setIsAddDialogOpen(true)}>
-                        <Plus className="h-4 w-4" />
-                        添加账号
-                    </Button>
-                </div>
+                <Button onClick={() => setIsAddDialogOpen(true)} className="gap-2 w-full sm:w-auto">
+                    <Plus className="h-4 w-4"/>
+                    添加账号
+                </Button>
             </div>
 
             {loading ? (
-                <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(320px,1fr))]">
-                    {Array.from({ length: 3 }).map((_, index) => (
-                        <div key={index} className="surface h-44 animate-pulse p-5">
-                            <div className="flex items-center gap-3">
-                                <div className="h-11 w-11 rounded-full bg-muted" />
-                                <div className="flex-1 space-y-2">
-                                    <div className="h-3.5 w-1/2 rounded bg-muted" />
-                                    <div className="h-3 w-1/3 rounded bg-muted" />
-                                </div>
-                            </div>
-                            <div className="mt-6 space-y-2">
-                                <div className="h-3 w-2/3 rounded bg-muted" />
-                                <div className="h-3 w-1/2 rounded bg-muted" />
-                            </div>
-                        </div>
-                    ))}
+                <div className="flex justify-center items-center py-12">
+                    <div className="text-muted-foreground">加载中...</div>
                 </div>
-            ) : accounts.length > 0 ? (
-                <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(320px,1fr))]">
+            ) : (
+                <div className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {accounts.map((account) => (
                         <AccountCard
                             key={account.uid}
                             account={account}
-                            onClick={() => setSelectedAccount(account)}
-                            onEdit={() => setEditingAccount(account)}
+                            onClick={() => handleAccountClick(account)}
                             onDelete={() => handleDeleteAccount(account.uid)}
                         />
                     ))}
                 </div>
-            ) : (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/50 px-6 py-16 text-center">
-                    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
-                        <Users className="h-7 w-7" />
+            )}
+
+            {!loading && accounts.length === 0 && (
+                <div className="flex flex-col items-center justify-center py-12 sm:py-16 text-center px-4">
+                    <div className="rounded-full bg-muted p-4 mb-4">
+                        <Plus className="h-8 w-8 text-muted-foreground"/>
                     </div>
-                    <h3 className="text-base font-semibold text-foreground">还没有账号</h3>
-                    <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                        添加第一个学习账号，之后可以在账号详情里选课、配置刷课模式和查看进度
-                    </p>
-                    <Button className="mt-5 gap-1.5" onClick={() => setIsAddDialogOpen(true)}>
-                        <Plus className="h-4 w-4" />
-                        添加账号
-                    </Button>
+                    <h3 className="text-base sm:text-lg font-medium text-foreground mb-2">暂无账号</h3>
+                    <p className="text-xs sm:text-sm text-muted-foreground mb-4">点击上方按钮添加第一个账号</p>
                 </div>
             )}
 
-            <AddAccountDialog
-                open={isAddDialogOpen}
-                onOpenChange={setIsAddDialogOpen}
-                onAdded={() => fetchAccounts(true)}
-            />
-
-            <AccountFormDialog
-                open={!!editingAccount}
-                account={editingAccount}
-                onOpenChange={(open) => {
-                    if (!open) {
-                        setEditingAccount(null)
-                    }
-                }}
-                onSaved={() => {
-                    setEditingAccount(null)
-                    fetchAccounts(true)
-                }}
-            />
+            <AddAccountDialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen} onAdd={handleAddAccount}/>
         </div>
     )
 }

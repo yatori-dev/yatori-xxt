@@ -13,7 +13,8 @@ require (
 	github.com/google/uuid v1.6.0
 	//github.com/faiface/beep v1.1.0
 	github.com/spf13/viper v1.21.0
-	github.com/yatori-dev/yatori-go-core/v3 v3.1.0
+	github.com/thedevsaddam/gojsonq v2.3.0+incompatible
+	github.com/yatori-dev/yatori-go-core v0.0.0-20261026155051-dca6f5d65861 //v2.0.5.6
 	golang.org/x/sys v0.49.0
 	gopkg.in/gomail.v2 v2.0.0-20160411212932-81ebce5c23df
 	gopkg.in/yaml.v3 v3.0.1
@@ -22,7 +23,7 @@ require (
 )
 
 require (
-	github.com/Changbaiqi/ddddocr-go v0.0.0-20261105171522-8d0e8f159482 // indirect
+	github.com/Changbaiqi/ddddocr-go v0.1.5-0.20251217103242-1896343369f8 // indirect
 	github.com/PuerkitoBio/goquery v1.13.0 // indirect
 	github.com/andybalholm/brotli v1.2.6 // indirect
 	github.com/andybalholm/cascadia v1.3.5 // indirect
@@ -57,14 +58,11 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.57.1 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
-	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
-	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	github.com/thedevsaddam/gojsonq v2.3.0+incompatible // indirect
 	github.com/tjfoc/gmsm v1.4.1 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.1 // indirect
@@ -79,6 +77,3 @@ require (
 	google.golang.org/protobuf v1.36.11 // indirect
 	gopkg.in/alexcesaro/quotedprintable.v3 v3.0.0-20150716171945-2caba252f4dc // indirect
 )
-
-// 本地联调 core 用：临时指向本地未发布的 core，push 前记得手动删除这一行。
-//replace github.com/yatori-dev/yatori-go-core/v3 => ../yatori-go-core

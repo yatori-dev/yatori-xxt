@@ -12,6 +12,11 @@ import (
 	"github.com/yatori-dev/yatori-xxt/internal/config"
 )
 
+type workerLane struct {
+	activity.ProgressUpdate
+	completed, failed int
+}
+
 type batchView struct {
 	kindKey  string
 	kind     string
@@ -21,7 +26,7 @@ type batchView struct {
 	logs     []string
 	offset   int
 	progress map[string]activity.ProgressUpdate
-	lanes    [config.MaxWorkerCount]activity.ProgressUpdate
+	lanes    [config.MaxWorkerCount]workerLane
 	result   *activity.RunSummary
 }
 
@@ -96,10 +101,19 @@ func (m *appModel) updateBatch(msg tea.Msg) tea.Cmd {
 	case activity.ProgressUpdate:
 		b.progress[v.CourseKey] = v
 		if v.WorkerID > 0 {
-			if v.Message == "进行中" && !v.CourseFinished {
-				b.lanes[v.WorkerID-1] = v
+			lane := &b.lanes[v.WorkerID-1]
+			if !v.CourseFinished && v.Message == "进行中" {
+				lane.ProgressUpdate = v
 			} else {
-				b.lanes[v.WorkerID-1] = activity.ProgressUpdate{}
+				if !v.CourseFinished && lane.CourseKey == v.CourseKey && lane.TotalUnits > 0 {
+					switch v.Message {
+					case "已完成":
+						lane.completed++
+					case "失败":
+						lane.failed++
+					}
+				}
+				lane.ProgressUpdate = activity.ProgressUpdate{}
 			}
 		}
 		return b.next
@@ -112,9 +126,7 @@ func (m *appModel) updateBatch(msg tea.Msg) tea.Cmd {
 				b.logs = append(b.logs, "失败  "+safeLog(line))
 			}
 		}
-		if errors.Is(v.Err, context.Canceled) {
-			b.logs = append(b.logs, "已取消")
-		} else if v.Err != nil && len(v.Failures) == 0 {
+		if v.Err != nil && !errors.Is(v.Err, context.Canceled) && len(v.Failures) == 0 {
 			b.logs = append(b.logs, "失败  "+safeLog(v.Err.Error()))
 		}
 	}
@@ -132,7 +144,7 @@ func (m *appModel) batchView() (string, []string) {
 		keyHint("q", "退出"),
 	}
 	completed, failed, finished := 0, 0, 0
-	active := 0
+	active, total, ready := 0, 0, 0
 	if result := b.result; result != nil {
 		completed, failed = result.CompletedUnits, result.FailedUnits
 		finished = result.CompletedCourses + result.FailedCourses
@@ -144,12 +156,16 @@ func (m *appModel) batchView() (string, []string) {
 			state = styleBadgeDanger.Render("失败")
 		}
 		hints = []string{
-			keyHint("↑↓", "查看日志"),
-			keyHint("Enter", "返回课程"),
+			keyHint("↑↓", "日志"),
+			keyHint("Enter", "返回"),
 			keyHint("q", "退出"),
 		}
 	} else {
 		for _, p := range b.progress {
+			total += p.TotalUnits
+			if p.TotalUnits > 0 || p.CourseFinished {
+				ready++
+			}
 			completed += p.CompletedUnits
 			failed += p.FailedUnits
 			if p.CourseFinished {
@@ -167,63 +183,75 @@ func (m *appModel) batchView() (string, []string) {
 		kindTag = styleBadgePrimary.Render(b.kind)
 	}
 	heading := fmt.Sprintf("%s %s  %s", state, kindTag, styleTextStrong.Render(fmt.Sprintf("%d/%d 门", finished, b.total)))
-	failStyle := styleMuted
+	stats := styleSuccess.Render(fmt.Sprintf("完成 %d", completed))
 	if failed > 0 {
-		failStyle = styleDanger
+		stats += "  " + styleDanger.Render(fmt.Sprintf("失败 %d", failed))
 	}
-	stats := styleSuccess.Render(fmt.Sprintf("完成 %d", completed)) + "  " + failStyle.Render(fmt.Sprintf("失败 %d", failed))
 	if lipgloss.Width(heading)+lipgloss.Width(stats)+1 <= w-4 {
 		heading = spread(heading, stats, w-4)
 	}
 	inner := w - 4
 	lines := []string{heading}
 	if result := b.result; result != nil {
-		lines = append(lines, styleTextStrong.Render(fmt.Sprintf("课程   已完成 %d   失败 %d", result.CompletedCourses, result.FailedCourses)))
+		if result.FailedCourses > 0 {
+			lines = append(lines, styleDanger.Render(fmt.Sprintf("失败课程 %d 门", result.FailedCourses)))
+		}
 		if h >= 12 {
 			lines = append(lines, renderProgressBar(finished, b.total, inner))
 		}
 	} else {
-		limit := m.client.settings.AppConfig.ExecutionWorkers(b.kindKey)
-		rows := max(1, (h-6)/2)
-		if rows > 1 || active == 0 {
-			label := styleAccent.Render(fmt.Sprintf("并发 %d/%d", active, limit))
-			detail := fmt.Sprintf("待开始 %d", b.total-len(b.progress))
-			if active == 0 {
-				detail = "正在获取课程"
+		done := completed + failed
+		if total == 0 {
+			if h >= 10 {
+				status := "加载课程中"
 				if len(b.progress) > 0 {
-					detail = "正在汇总"
+					status = "准备中"
 				}
-			} else if active > rows-1 {
-				detail = fmt.Sprintf("另有 %d 项进行中", active-rows+1)
+				if ready == b.total {
+					status = "汇总中"
+				}
+				lines = append(lines, styleMuted.Render(truncateDisplay(status, inner)))
 			}
-			lines = append(lines, spread(label, styleMuted.Render(detail), inner))
-			rows--
+		} else if h >= 10 {
+			stat := fmt.Sprintf("%d/%d  %s", done, total, formatPercent(done, total))
+			if ready < b.total {
+				stat = fmt.Sprintf("%d/%d+", done, total)
+			}
+			if width := inner - lipgloss.Width(stat) - 1; width > 0 {
+				stat += " " + renderProgressBar(done, total, width)
+			} else {
+				stat = truncateDisplay(stat, inner)
+			}
+			lines = append(lines, stat)
 		}
-		if rows > 0 {
-			lines = append(lines, renderProgressBar(finished, b.total, inner))
-			rows--
+		rows := max(1, h-10)
+		showOverflow := active > rows && h >= 10
+		if showOverflow {
+			rows = max(1, rows-1)
 		}
+		shown := 0
 		for i, lane := range b.lanes {
-			if rows == 0 {
+			if shown >= rows {
 				break
 			}
 			if lane.CourseKey != "" {
-				p := b.progress[lane.CourseKey]
-				p.CurrentTitle, p.CurrentChapter = lane.CurrentTitle, lane.CurrentChapter
-				lines = append(lines, courseLane(i+1, p, inner))
-				rows--
+				lines = append(lines, courseLane(i+1, lane, inner))
+				shown++
 			}
+		}
+		if showOverflow && active > shown {
+			lines = append(lines, styleMuted.Render(fmt.Sprintf("另有 %d 个线程", active-shown)))
 		}
 	}
 	top := len(lines) + 2
-	logHeader := stylePanelTitle.Render("实时日志")
+	logHeader := stylePanelTitle.Render("日志")
 	if b.offset > 0 {
-		logHeader += " " + styleBadgeWarn.Render("↑ 已暂停")
+		logHeader += " " + styleBadgeWarn.Render("已暂停")
 	}
 	count := h - top - 3
 	start := max(0, len(b.logs)-count-b.offset)
 	end := min(len(b.logs), start+count)
-	logContent := "等待任务开始"
+	logContent := "等待中"
 	if len(b.logs) > 0 {
 		logContent = highlightLogLines(b.logs[start:end], w-4)
 	}
@@ -231,28 +259,44 @@ func (m *appModel) batchView() (string, []string) {
 	return panel(lines, true, w, top) + "\n" + stylePanel.Width(w-2).Height(h-top-2).Render(logView), hints
 }
 
-func courseLane(slot int, p activity.ProgressUpdate, width int) string {
-	done := p.CompletedUnits + p.FailedUnits
-	stat := "准备中"
-	if p.TotalUnits > 0 {
-		stat = fmt.Sprintf("%d/%d", done, p.TotalUnits)
+func courseLane(slot int, p workerLane, width int) string {
+	lead := styleAccent.Render(fmt.Sprintf("线程%-2d ", slot))
+	var tail string
+	switch {
+	case p.TotalUnits > 0:
+		if p.completed > 0 || p.failed > 0 {
+			parts := make([]string, 0, 2)
+			if p.completed > 0 {
+				parts = append(parts, styleSecondary.Render(fmt.Sprintf("✓%d", p.completed)))
+			}
+			if p.failed > 0 {
+				parts = append(parts, styleDanger.Render(fmt.Sprintf("失败%d", p.failed)))
+			}
+			tail = strings.Join(parts, " ")
+		}
+	case p.CurrentTitle != "":
+		tail = styleMuted.Render("扫描中")
+	default:
+		tail = styleSecondary.Render("准备中")
 	}
-	lead := styleAccent.Render(fmt.Sprintf("%02d ", slot))
-	tail := styleSecondary.Render(stat)
-	if p.FailedUnits > 0 {
-		tail = styleDanger.Render(stat + fmt.Sprintf(" 失败 %d", p.FailedUnits))
+	gap := 0
+	if tail != "" {
+		gap = 1
 	}
-	if width >= 48 {
-		tail = padRight(tail, 14)
+	nameWidth := width - lipgloss.Width(lead) - lipgloss.Width(tail) - gap
+	if nameWidth < 12 {
+		tail = ""
+		gap = 0
+		nameWidth = width - lipgloss.Width(lead)
 	}
-	room := width - lipgloss.Width(lead) - lipgloss.Width(tail) - 2
-	barWidth := min(32, room/3)
-	nameWidth := room - barWidth
 	title := strings.TrimSpace(p.CurrentTitle + "  " + p.CurrentChapter)
 	name := truncateDisplay(p.CurrentCourse, nameWidth)
 	if title != "" && nameWidth >= 12 {
 		name = truncateDisplay(p.CurrentCourse, nameWidth/2)
 		name += "  " + styleMuted.Render(truncateDisplay(title, nameWidth-lipgloss.Width(name)-2))
 	}
-	return lead + padRight(name, nameWidth) + " " + renderProgressBar(done, p.TotalUnits, barWidth) + " " + tail
+	if tail == "" {
+		return lead + padRight(name, nameWidth)
+	}
+	return lead + padRight(name, nameWidth) + " " + tail
 }

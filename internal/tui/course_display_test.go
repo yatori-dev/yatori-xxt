@@ -20,8 +20,8 @@ func TestAssessmentDeadlineDisplay(t *testing.T) {
 		status, deadline string
 		selectable       bool
 	}{
-		{"unknown", aggregation.Work{Status: "未交"}, "未交", "截止时间：未知", true},
-		{"dated", aggregation.Work{Status: "未交", EndAt: past, CanSubmit: &yes}, "未交", "截止时间：2020年01月01日", true},
+		{"unknown", aggregation.Work{Status: "未交"}, "未交", "截止 未知", true},
+		{"dated", aggregation.Work{Status: "未交", EndAt: past, CanSubmit: &yes}, "未交", "截止 2020-01-01", true},
 		{"closed", aggregation.Work{Status: "未交", EndAt: past, CanSubmit: &no}, "已截止", "", false},
 		{"complete", aggregation.Work{Status: "已完成", EndAt: past}, "已完成", "", false},
 		{"review", aggregation.Work{Status: "待批阅", EndAt: past}, "待批阅", "", false},
@@ -50,6 +50,24 @@ func TestProgressShapeAndBounds(t *testing.T) {
 		if tc.done <= 0 && strings.Contains(bar, "▰") {
 			t.Fatal(bar)
 		}
+	}
+}
+
+func TestFixedDarkTheme(t *testing.T) {
+	profile, dark := lipgloss.ColorProfile(), lipgloss.HasDarkBackground()
+	t.Cleanup(func() {
+		lipgloss.SetColorProfile(profile)
+		lipgloss.SetHasDarkBackground(dark)
+	})
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	render := func() string {
+		return styleText.Render("正文") + renderProgressBar(5, 10, 24) + renderProgressBar(10, 10, 24)
+	}
+	lipgloss.SetHasDarkBackground(true)
+	want := render()
+	lipgloss.SetHasDarkBackground(false)
+	if render() != want || !strings.HasPrefix(want, lipgloss.NewStyle().Foreground(lipgloss.Color("#CDD6F4")).Render("正文")) {
+		t.Fatal("正文和进度条应始终使用深色主题")
 	}
 }
 
@@ -98,7 +116,7 @@ func TestMixedRowHeightScroll(t *testing.T) {
 		r := contentRow{title: string(rune('甲'+i)) + strings.Repeat("作业标题", 12), status: "待批阅", kind: 1}
 		if i%2 == 0 {
 			r.status = "未交"
-			r.deadline = "截止时间：未知"
+			r.deadline = "截止 未知"
 		}
 		m.rows = append(m.rows, r)
 	}
@@ -133,9 +151,9 @@ func TestCourseDetailCompactSpacing(t *testing.T) {
 				switch {
 				case strings.Contains(line, "李老师"):
 					teacher = i
-				case strings.Contains(line, "章节任务点"):
+				case strings.Contains(line, "任务点"):
 					progress = i
-				case strings.Contains(line, "课程截止"):
+				case strings.Contains(line, "截止 "):
 					deadline = i
 				case strings.Contains(line, "章节 2") || strings.Contains(line, "章节 0"):
 					chapters = i

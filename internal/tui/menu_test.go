@@ -209,6 +209,23 @@ func TestMenuLoginAndReopen(t *testing.T) {
 	}
 }
 
+func TestSettingsUpgradeDefaultsToBuiltin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "local.db")
+	t.Run("previous schema", func(t *testing.T) {
+		c := testClient(t, path)
+		if err := c.db.Exec("UPDATE settings SET question_bank_url = 'https://bank.example'").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := c.db.Exec("ALTER TABLE settings DROP COLUMN answer_mode").Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+	s := testClient(t, path).settings
+	if s.AnswerMode != config.AnswerBuiltin || s.QuestionBankURL != "https://bank.example" {
+		t.Fatal("unexpected migrated settings")
+	}
+}
+
 func TestSettingsFormSQLite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "local.db")
 	t.Run("save", func(t *testing.T) {
@@ -221,8 +238,20 @@ func TestSettingsFormSQLite(t *testing.T) {
 			t.Fatal("invalid worker count saved")
 		}
 		m.fields[0].SetValue("6")
-		press(m, "down", "http://localhost:8080/bank", "down", "https://ai.example/v1", "down", "key-do-not-show", "down", "model", "down", "right")
-		if strings.Contains(m.View(), "key-do-not-show") || !strings.Contains(m.View(), "Responses") {
+		if view := m.View(); !strings.Contains(view, "题目作答") || !strings.Contains(view, "学习通内置AI") || strings.Contains(view, "AI 地址") || strings.Contains(view, "题库 URL") {
+			t.Fatal(view)
+		}
+		press(m, "down", "left", "down", "http://localhost:8080/bank")
+		if view := m.View(); !strings.Contains(view, "题库 URL") || strings.Contains(view, "AI 地址") {
+			t.Fatal(view)
+		}
+		press(m, "enter")
+		if c.settings.AnswerMode != config.AnswerBank {
+			t.Fatal(m.notice)
+		}
+		m.openSettings()
+		press(m, "down", "left", "down", "https://ai.example/v1", "down", "key-do-not-show", "down", "model", "down", "right")
+		if strings.Contains(m.View(), "题库 URL") || strings.Contains(m.View(), "key-do-not-show") || !strings.Contains(m.View(), "Responses") {
 			t.Fatal("AI form not masked or wrong protocol")
 		}
 		press(m, "enter")
@@ -231,7 +260,7 @@ func TestSettingsFormSQLite(t *testing.T) {
 		}
 	})
 	s := testClient(t, path).settings
-	if s.WorkerCount != 6 || s.AIBaseURL != "https://ai.example/v1" || s.AIProtocol != config.Responses || s.AIModel != "model" || s.AIKey != "key-do-not-show" || s.QuestionBankURL != "http://localhost:8080/bank" {
+	if s.AnswerMode != config.AnswerCustom || s.WorkerCount != 6 || s.AIBaseURL != "https://ai.example/v1" || s.AIProtocol != config.Responses || s.AIModel != "model" || s.AIKey != "key-do-not-show" || s.QuestionBankURL != "http://localhost:8080/bank" {
 		t.Fatal("missing settings")
 	}
 }
@@ -507,8 +536,11 @@ func TestTerminalLayouts(t *testing.T) {
 	if m.modal != modalSettings {
 		t.Fatal(m.View())
 	}
-	m.fields[1].SetValue("http://localhost/" + strings.Repeat("a", 70))
+	press(m, "down", "left", "down")
+	m.fields[bankField].SetValue("http://localhost/" + strings.Repeat("a", 70))
 	check("settings")
+	press(m, "up", "left")
+	check("custom AI settings")
 	press(m, "esc", " ", "down", " ", "enter")
 	if m.modal != modalStart {
 		t.Fatal(m.View())
@@ -546,14 +578,14 @@ func TestCourseAndAssessmentDeadlines(t *testing.T) {
 	m.detail.Exams = []aggregation.Exam{{Name: "期末考试", Status: "未开始"}}
 	m.rows = contentRows(m.detail)
 	view := m.detailPanel(80, 32)
-	for _, want := range []string{"暂无章节", "课程截止 2028-09-03 14:52"} {
+	for _, want := range []string{"暂无章节", "截止 2028-09-03 14:52"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in %s", want, view)
 		}
 	}
 	m.mode = 1
 	view = m.detailPanel(80, 32)
-	if !strings.Contains(view, "待批阅作业") || strings.Contains(view, "2027年01月04日") {
+	if !strings.Contains(view, "待批阅作业") || strings.Contains(view, "2027-01-04") {
 		t.Fatal(view)
 	}
 	if m.rows[0].id != "" {
@@ -561,12 +593,12 @@ func TestCourseAndAssessmentDeadlines(t *testing.T) {
 	}
 	m.mode = 2
 	view = m.detailPanel(80, 32)
-	if !strings.Contains(view, "期末考试") || !strings.Contains(view, "截止时间：未知") {
+	if !strings.Contains(view, "期末考试") || !strings.Contains(view, "截止 未知") {
 		t.Fatal(view)
 	}
 	m.detail.Exams[0].DeadlineFailed = true
 	m.rows = contentRows(m.detail)
-	if view = m.detailPanel(80, 32); !strings.Contains(view, "截止时间：加载失败") {
+	if view = m.detailPanel(80, 32); !strings.Contains(view, "截止 获取失败") {
 		t.Fatal(view)
 	}
 	m.mode = 0
@@ -591,7 +623,7 @@ func TestMixedAssessmentScrollKeepsDeadlineVisible(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		m.row = i
 		view := m.detailPanel(60, 18)
-		if lipgloss.Width(view) > 60 || lipgloss.Height(view) > 18 || !strings.Contains(view, "截止时间：未知") {
+		if lipgloss.Width(view) > 60 || lipgloss.Height(view) > 18 || !strings.Contains(view, "截止 未知") {
 			t.Fatal(view)
 		}
 	}
@@ -642,9 +674,14 @@ func TestConcurrentCourseLanes(t *testing.T) {
 	m.Update(a)
 	view := m.View()
 
-	for _, want := range []string{"并发 2/3", "数学", "第一讲", "2/5", "物理", "力学", "2/8", "正在读取章节"} {
+	for _, want := range []string{"数学", "第一讲", "4/13+", "物理", "力学", "正在读取章节"} {
 		if !strings.Contains(view, want) {
 			t.Fatal(view)
+		}
+	}
+	for _, unwanted := range []string{"正在处理", "最多同时处理", "排队中"} {
+		if strings.Contains(view, unwanted) {
+			t.Fatalf("unexpected redundant copy %q in:\n%s", unwanted, view)
 		}
 	}
 	if strings.Count(view, "▰") == 0 || strings.Count(view, "▱") == 0 {
@@ -665,7 +702,7 @@ func TestConcurrentCourseLanes(t *testing.T) {
 		}
 	}
 	m.Update(activity.RunSummary{Err: context.Canceled, CompletedCourses: 1})
-	if !strings.Contains(m.View(), "已取消") || strings.Contains(m.View(), "进行中") {
+	if strings.Count(m.View(), "已取消") != 1 || strings.Contains(m.View(), "进行中") {
 		t.Fatal(m.View())
 	}
 }
@@ -679,7 +716,7 @@ func TestSameCourseWorkerLanes(t *testing.T) {
 	p.WorkerID, p.CurrentTitle = 2, "第二讲"
 	m.Update(p)
 	view := m.View()
-	for _, want := range []string{"第一讲", "第二讲", "并发 2/3", "待开始 0", "完成 2"} {
+	for _, want := range []string{"第一讲", "第二讲", "完成 2"} {
 		if !strings.Contains(view, want) {
 			t.Fatal(view)
 		}
@@ -689,5 +726,46 @@ func TestSameCourseWorkerLanes(t *testing.T) {
 	view = m.View()
 	if !strings.Contains(view, "3/10") || !strings.Contains(view, "第一讲") || strings.Contains(view, "第二讲") {
 		t.Fatal(view)
+	}
+}
+
+func TestBatchWorkerAccounting(t *testing.T) {
+	m := sampleModel(t)
+	m.width, m.height = 110, 32
+	m.client.settings.AppConfig.WorkerCount = 12
+	m.batch = &batchView{kindKey: config.TaskKindTaskPoints, total: 1, progress: map[string]activity.ProgressUpdate{}}
+	p := activity.ProgressUpdate{CourseKey: "a", CurrentCourse: "数学", TotalUnits: 96, CurrentTitle: "第一讲", Message: "进行中"}
+	for id := 1; id <= 12; id++ {
+		p.WorkerID = id
+		m.Update(p)
+	}
+	for id := 1; id <= 4; id++ {
+		p.WorkerID = id
+		p.Message = "已完成"
+		p.CompletedUnits++
+		m.Update(p)
+		p.Message = "进行中"
+		m.Update(p)
+	}
+	view := m.View()
+	for _, want := range []string{"线程1 ", "线程12"} {
+		if !strings.Contains(view, want) {
+			t.Fatal(view)
+		}
+	}
+	if !strings.Contains(view, "4/96") || strings.Count(view, "4/96") != 1 || strings.Count(view, "✓1") != 4 || strings.Contains(view, "✓0") {
+		t.Fatal(view)
+	}
+	p.Message = "失败"
+	p.FailedUnits++
+	m.Update(p)
+	p.Message = "进行中"
+	m.Update(p)
+	m.height = 24
+	view = m.View()
+	for _, want := range []string{"5/96", "✓1 失败1", "另有 3 个线程"} {
+		if !strings.Contains(view, want) {
+			t.Fatal(view)
+		}
 	}
 }

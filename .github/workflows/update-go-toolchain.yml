@@ -43,7 +43,7 @@ jobs:
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: peter-evans/create-pull-request@v8.1.4
+      - uses: peter-evans/create-pull-request@v8
         id: pull-request
         if: steps.changes.outputs.changed == 'true'
         with:
